@@ -2010,6 +2010,14 @@ object ZStreamSpec extends ZIOBaseSpec {
             )(fails(equalTo(e)))
           } @@ zioTag(errors)
         ),
+        test("fromQueue propagates shutdownCause defects") {
+          val error = new RuntimeException("queue failed")
+          for {
+            queue <- Queue.unbounded[Int]
+            _     <- queue.shutdownCause(Cause.die(error))
+            exit  <- ZStream.fromQueue(queue).runDrain.exit
+          } yield assert(exit)(dies(equalTo(error)))
+        } @@ zioTag(errors),
         test("flattenIterables")(check(tinyListOf(tinyListOf(Gen.int))) { lists =>
           assertZIO(ZStream.fromIterable(lists).flattenIterables.runCollect)(equalTo(Chunk.fromIterable(lists.flatten)))
         }),

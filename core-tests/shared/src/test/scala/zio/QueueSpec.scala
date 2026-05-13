@@ -500,6 +500,54 @@ object QueueSpec extends ZIOBaseSpec {
         res    <- queue.takeAll.sandbox.either
       } yield assert(res)(isLeft(equalTo(Cause.interrupt(selfId))))
     },
+    test("shutdownCause returns buffered values and fails future interactions with the cause") {
+      val error = new RuntimeException("queue failed")
+      val cause = Cause.die(error)
+      for {
+        queue     <- Queue.bounded[Int](4)
+        _         <- queue.offerAll(Chunk(1, 2, 3))
+        remaining <- queue.shutdownCause(cause)
+        take      <- queue.take.sandbox.either
+        offer     <- queue.offer(4).sandbox.either
+        second    <- queue.shutdownCause(Cause.die(new RuntimeException("second"))).sandbox.either
+      } yield assert(remaining)(equalTo(Chunk(1, 2, 3))) &&
+        assert(take)(isLeft(equalTo(cause))) &&
+        assert(offer)(isLeft(equalTo(cause))) &&
+        assert(second)(isLeft(equalTo(cause)))
+    },
+    test("shutdown remains idempotent after shutdownCause") {
+      val cause = Cause.die(new RuntimeException("queue failed"))
+      for {
+        queue <- Queue.bounded[Int](1)
+        _     <- queue.shutdownCause(cause)
+        _     <- queue.shutdown
+      } yield assertCompletes
+    },
+    test("shutdownCause fails pending takers with the cause") {
+      val error = new RuntimeException("queue failed")
+      val cause = Cause.die(error)
+      for {
+        queue     <- Queue.bounded[Int](1)
+        fiber     <- queue.take.fork
+        _         <- waitForSize(queue, -1)
+        remaining <- queue.shutdownCause(cause)
+        result    <- fiber.join.sandbox.either
+      } yield assert(remaining)(isEmpty) &&
+        assert(result)(isLeft(equalTo(cause)))
+    },
+    test("shutdownCause fails pending offerers with the cause") {
+      val error = new RuntimeException("queue failed")
+      val cause = Cause.die(error)
+      for {
+        queue     <- Queue.bounded[Int](1)
+        _         <- queue.offer(1)
+        fiber     <- queue.offer(2).fork
+        _         <- waitForSize(queue, 2)
+        remaining <- queue.shutdownCause(cause)
+        result    <- fiber.join.sandbox.either
+      } yield assert(remaining)(equalTo(Chunk(1))) &&
+        assert(result)(isLeft(equalTo(cause)))
+    },
     test("shutdown with takeUpTo") {
       for {
         selfId <- ZIO.fiberId
